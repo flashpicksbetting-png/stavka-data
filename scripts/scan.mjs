@@ -56,10 +56,10 @@ function choose(a){a.sort((x,y)=>y.rank-x.rank);const m=a[0];return{main:m,alt:a
 const rd=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch(e){return d}};
 async function pool(items,n,fn){let i=0;await Promise.all(Array(n).fill(0).map(async()=>{while(i<items.length)await fn(items[i++])}))}
 export async function main(){
- KEY=process.env.PROPLINE_KEY;if(!KEY){console.error('Не задан секрет PROPLINE_KEY');process.exit(1)}
+ KEY=(process.env.PROPLINE_KEY||'').trim().replace(/^["']+|["']+$/g,'');if(!KEY){console.error('Не задан секрет PROPLINE_KEY');process.exit(1)}
  const S=rd('data.json',{}),ST=rd('state.json',{});S.picks=S.picks||{};S.parlays=S.parlays||{};ST.snap=ST.snap||{};
  const P={snap:ST.snap,ns:{}};D={tseen:0,h:0,t:0,ch:0,ct:0};
- const sports=(await j('/sports')).filter(s=>cat(s.key)&&s.active!==false);console.log('Турниров:',sports.length);
+ const sports=(await j('/sports').catch(e=>{if(e.status===401)console.error('PropLine не принял ключ (401). Проверь секрет PROPLINE_KEY: без пробелов, кавычек и переносов, ключ скопирован целиком.');throw e})).filter(s=>cat(s.key)&&s.active!==false);console.log('Турниров:',sports.length);
  const t0=Date.now(),now=t0+10*6e4,W=new Set([dkey(t0),dkey(t0+864e5)]),all=[];let n=0,fails=0;
  await pool(sports,4,async s=>{let d;try{d=await j(`/sports/${s.key}/odds?markets=h2h,totals`)}catch(e){fails++;console.log(s.title+': '+e.message);return}
   (Array.isArray(d)?d:[]).filter(ev=>{const t=Date.parse(ev.commence_time);return !ev.live&&!ev.is_outright&&t>=now&&W.has(dkey(t))}).forEach(ev=>{n++;ev.lgTitle=s.title;analyse(ev,P).forEach(r=>all.push({...r,cat:cat(s.key)[0]}))})});
