@@ -1,6 +1,10 @@
 name: scan
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "full или light"
+        default: "full"
 permissions:
   contents: write
 concurrency:
@@ -19,6 +23,7 @@ jobs:
         env:
           PROPLINE_KEY: ${{ secrets.PROPLINE_KEY }}
           TZ_NAME: Europe/Kyiv
+          MODE: ${{ github.event.inputs.mode }}
       - name: Save data
         run: |
           git config user.name "scan-bot"
