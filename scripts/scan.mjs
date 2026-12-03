@@ -37,12 +37,14 @@ function analyse(ev,P){const res=[],L=lines(ev),now=Date.now();
   sels.forEach((s,i)=>{const id=ev.id+'|'+k+'|'+s,old=P.snap[id],p=fair[i];
    const pr=soft.map(b=>b.o[s]).sort((a,b)=>a-b),med=pr[pr.length>>1],best=soft.reduce((a,b)=>b.o[s]>a.o[s]?b:a),odd=best.o[s],edge=(odd*p-1)*100;
    const cur=[+p.toFixed(4),+odd.toFixed(3),now];if(p>0.2&&p<0.85)P.ns[id]={a:old?old.a:cur,b:cur};
+   {const mv=o=>o&&now-o[2]>20*6e4?[(p-o[0])/o[0],(now-o[2])/36e5]:[null,null],[mF,aF]=mv(old&&old.a),[mL,aL]=mv(old&&old.b);
+    P.cur[id]={odd,bk:best.title,top:soft.map(b=>[b.title,b.o[s]]).sort((x,y)=>y[1]-x[1]).slice(0,3),pin:(bks.find(b=>b.bk==='pinnacle')||{o:{}}).o[s]||null,med,edge,p,src,hp:bks.some(b=>b.bk==='pinnacle'),mvF:mF,ageF:aF,mvL:mL,ageL:aL,bo:Object.fromEntries(soft.map(b=>[b.title,b.o[s]]))}}
    const inS=odd>=F.omin&&odd<=F.omax,inL=odd>=F.lmin&&odd<=F.lmax;const hp=bks.some(b=>b.bk==='pinnacle');if((!inS&&!inL)||edge<(hp?F.emin:3)||edge>F.emax||odd>med*1.25)return;
    let mvF=null,ageF=null,mvL=null,ageL=null,o0F=null;
    if(old){if(now-old.a[2]>20*6e4){mvF=(p-old.a[0])/old.a[0];ageF=(now-old.a[2])/36e5;o0F=old.a[1]}
     if(now-old.b[2]>20*6e4){mvL=(p-old.b[0])/old.b[0];ageL=(now-old.b[2])/36e5}}
    const tier=(p>=F.conf&&edge>=3)?3:edge>=3?2:1;
-   D[k[0]==='h'?'ch':'ct']++;res.push({e:{id:ev.id,home:ev.home_team,away:ev.away_team,t:ev.commence_time,lg:ev.lgTitle},sel:s,mk:k.split('|')[0],line:k.split('|')[1],odd,leg:inL,bo:inL?Object.fromEntries(soft.map(b=>[b.title,b.o[s]])):null,bk:best.title,top:soft.map(b=>[b.title,b.o[s]]).sort((x,y)=>y[1]-x[1]).slice(0,3),pin:(bks.find(b=>b.bk==='pinnacle')||{o:{}}).o[s]||null,med,edge,p,src,tier,rank:tier*1000+edge*(0.5+p),mvF,ageF,mvL,ageL,o0F})})}
+   D[k[0]==='h'?'ch':'ct']++;res.push({e:{id:ev.id,home:ev.home_team,away:ev.away_team,t:ev.commence_time,lg:ev.lgTitle,sk:ev.sport_key},sel:s,mk:k.split('|')[0],line:k.split('|')[1],odd,leg:inL,bo:inL?Object.fromEntries(soft.map(b=>[b.title,b.o[s]])):null,bk:best.title,top:soft.map(b=>[b.title,b.o[s]]).sort((x,y)=>y[1]-x[1]).slice(0,3),pin:(bks.find(b=>b.bk==='pinnacle')||{o:{}}).o[s]||null,med,edge,p,src,tier,rank:tier*1000+edge*(0.5+p),mvF,ageF,mvL,ageL,o0F})})}
  return res}
 function buildParlay(legs){const byM={};legs.forEach(r=>{if(!byM[r.e.id]||byM[r.e.id].rank<r.rank)byM[r.e.id]=r});
  const pool=Object.values(byM).sort((a,b)=>b.rank-a.rank).slice(0,7),n=pool.length,cs=[];let best=null;
@@ -55,27 +57,68 @@ function choose(a){a.sort((x,y)=>y.rank-x.rank);const m=a[0];return{main:m,alt:a
 
 const rd=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch(e){return d}};
 async function pool(items,n,fn){let i=0;await Promise.all(Array(n).fill(0).map(async()=>{while(i<items.length)await fn(items[i++])}))}
+const MODE=(process.env.MODE||'full').trim()==='light'?'light':'full',SIGCAP=6;
+const GR=(hp,edge,src)=>{const sn=/^Консенсус/.test(src)?0:String(src).split('+').length;return hp&&edge>=3?'A':hp?'B':(sn>=2&&edge>=3?'B':'C')};
 export async function main(){
  KEY=(process.env.PROPLINE_KEY||'').trim().replace(/^["']+|["']+$/g,'');if(!KEY){console.error('Не задан секрет PROPLINE_KEY');process.exit(1)}
- const S=rd('data.json',{}),ST=rd('state.json',{});S.picks=S.picks||{};S.parlays=S.parlays||{};ST.snap=ST.snap||{};
- const P={snap:ST.snap,ns:{}};D={tseen:0,h:0,t:0,ch:0,ct:0};
- const sports=(await j('/sports').catch(e=>{if(e.status===401)console.error('PropLine не принял ключ (401). Проверь секрет PROPLINE_KEY: без пробелов, кавычек и переносов, ключ скопирован целиком.');throw e})).filter(s=>cat(s.key)&&s.active!==false);console.log('Турниров:',sports.length);
- const t0=Date.now(),now=t0+10*6e4,W=new Set([dkey(t0),dkey(t0+864e5)]),all=[];let n=0,fails=0;
+ const S=rd('data.json',{}),ST=rd('state.json',{});S.picks=S.picks||{};S.parlays=S.parlays||{};S.sig=S.sig||{};ST.snap=ST.snap||{};
+ const P={snap:ST.snap,ns:{},cur:{}};D={tseen:0,h:0,t:0,ch:0,ct:0};
+ const t0=Date.now(),nowT=t0,now=t0+10*6e4,W=new Set([dkey(t0),dkey(t0+864e5)]),fresh=new Set(),LK=new Set(),LC=new Set();
+ let sports;
+ if(MODE==='light'){
+  const near=e=>{const t=Date.parse(e.t);return t>nowT&&t-nowT<=150*6e4},mark=(e,c)=>{if(near(e)){if(e.sk)LK.add(e.sk);else LC.add(c)}};
+  for(const d in S.picks)for(const c in S.picks[d]){const m=S.picks[d][c];[m.main,m.alt].forEach(x=>x&&mark(x.e,c))}
+  for(const d in S.sig)for(const c in S.sig[d])S.sig[d][c].forEach(x=>mark(x.e,c));
+  for(const d in S.parlays)for(const c in S.parlays[d]){const pr=S.parlays[d][c];if(pr.legs&&Math.min(...pr.legs.map(l=>Date.parse(l.e.t)))>nowT)pr.legs.forEach(l=>mark(l.e,c))}
+  if(!LK.size&&!LC.size){console.log('Light: нет ставок, до матча которых меньше 2.5 часа');return}
+  sports=[...LK].map(k=>({key:k,title:k}));
+  if(LC.size)(await j('/sports')).filter(x=>cat(x.key)&&x.active!==false&&LC.has(cat(x.key)[0])&&!LK.has(x.key)).forEach(x=>sports.push(x));
+ }else sports=(await j('/sports').catch(e=>{if(e.status===401)console.error('PropLine не принял ключ (401). Проверь секрет PROPLINE_KEY.');throw e})).filter(x=>cat(x.key)&&x.active!==false);
+ console.log('Режим:',MODE,'· турниров:',sports.length);
+ const all=[];let n=0,fails=0;
  await pool(sports,4,async s=>{let d;try{d=await j(`/sports/${s.key}/odds?markets=h2h,totals`)}catch(e){fails++;console.log(s.title+': '+e.message);return}
-  (Array.isArray(d)?d:[]).filter(ev=>{const t=Date.parse(ev.commence_time);return !ev.live&&!ev.is_outright&&t>=now&&W.has(dkey(t))}).forEach(ev=>{n++;ev.lgTitle=s.title;analyse(ev,P).forEach(r=>all.push({...r,cat:cat(s.key)[0]}))})});
+  (Array.isArray(d)?d:[]).filter(ev=>{const t=Date.parse(ev.commence_time);return !ev.live&&!ev.is_outright&&t>=now&&W.has(dkey(t))}).forEach(ev=>{n++;ev.lgTitle=s.title;ev.sport_key=s.key;analyse(ev,P).forEach(r=>all.push({...r,cat:cat(s.key)[0]}))})});
  if(fails&&!n){console.error('Данные не получены, файлы не изменены');process.exit(1)}
  console.log(`Тоталов в данных: ${D.tseen}. Оценено линий: победы ${D.h}, тоталы ${D.t}. Подходящих: победы ${D.ch}, тоталы ${D.ct}. Матчей: ${n}. Ошибок: ${fails}.`);
- const grp={};all.filter(r=>!r.leg).forEach(r=>{const k=dkey(r.e.t)+'|'+r.cat;(grp[k]=grp[k]||[]).push(r)});
- for(const k in grp){const[d,c]=k.split('|'),slot=S.picks[d]?.[c];if(slot&&slot.main&&Date.parse(slot.main.e.t)<Date.now())continue;
-  const ch=choose(grp[k]),pv={};if(slot)[slot.main,slot.alt].forEach(x=>x&&(pv[pk(x)]={o0:x.o0,t0:x.t0}));
-  [ch.main,ch.alt].forEach(x=>{if(!x)return;const p=pv[pk(x)];x.o0=p?p.o0:x.odd;x.t0=p?p.t0:Date.now()});(S.picks[d]=S.picks[d]||{})[c]={main:ch.main,alt:ch.alt,upd:Date.now()}}
- const lgp={},built={};all.filter(r=>r.leg).forEach(r=>{const k=dkey(r.e.t)+'|'+r.cat;(lgp[k]=lgp[k]||[]).push(r)});let np=0;
- for(const k in lgp){const[d,c]=k.split('|'),old=S.parlays[d]?.[c];if(old&&Math.min(...old.legs.map(l=>Date.parse(l.e.t)))<Date.now())continue;const pr=buildParlay(lgp[k]);if(pr){(S.parlays[d]=S.parlays[d]||{})[c]=pr;np++;built[k]=1}}
- console.log(`Ног для парлеев: ${all.filter(r=>r.leg).length}. Собрано парлеев: ${np}.`);
- if(!fails){[...W].forEach(d=>{[S.picks,S.parlays].forEach((M,mi)=>{const m=M[d];if(!m)return;Object.keys(m).forEach(c=>{const s=m[c];const t=mi===0?(s.main?Date.parse(s.main.e.t):0):(s.legs?Math.min(...s.legs.map(l=>Date.parse(l.e.t))):0);if(!t||t<Date.now())return;if(!(mi===0?grp[d+'|'+c]:built[d+'|'+c]))delete m[c]})})})}
+ const first=x=>{x.f={odd:x.odd,edge:x.edge,p:x.p,t:nowT};x.o0=x.odd;x.t0=nowT;x.st='ok';x.chk=nowT;x.n=1;x.grade=GR(x.pin!=null,x.edge,x.src);x.h=[[nowT,'ok',+x.odd.toFixed(3),+x.edge.toFixed(2)]];fresh.add(x);return x};
+ let nSig=0,np=0;
+ if(MODE==='full'){
+  const grp={};all.filter(r=>!r.leg).forEach(r=>{const k=dkey(r.e.t)+'|'+r.cat;(grp[k]=grp[k]||[]).push(r)});
+  for(const k in grp){const[d,c]=k.split('|'),slot=S.picks[d]?.[c];
+   if(!slot||!slot.main){const ch=choose(grp[k]);first(ch.main);if(ch.alt)first(ch.alt);(S.picks[d]=S.picks[d]||{})[c]={main:ch.main,alt:ch.alt,upd:nowT};continue}
+   if(Date.parse(slot.main.e.t)<nowT||slot.alt)continue;
+   const rest=grp[k].filter(r=>pk(r)!==pk(slot.main)).sort((a,b)=>b.rank-a.rank),a=rest.find(r=>r.mk!==slot.main.mk)||rest.find(r=>r.e.id!==slot.main.e.id)||rest[0];
+   if(a){slot.alt=first(a);slot.upd=nowT}}
+  for(const k in grp){const[d,c]=k.split('|'),slot=S.picks[d]?.[c],list=((S.sig[d]=S.sig[d]||{})[c]=S.sig[d][c]||[]);
+   const used=new Set([slot&&slot.main&&slot.main.e.id,slot&&slot.alt&&slot.alt.e.id,...list.map(x=>x.e.id)]),byE={};
+   grp[k].filter(r=>!used.has(r.e.id)).sort((a,b)=>b.rank-a.rank).forEach(r=>{if(!byE[r.e.id])byE[r.e.id]=r});
+   Object.values(byE).sort((a,b)=>b.rank-a.rank).forEach(r=>{if(list.length<SIGCAP){list.push(first(r));nSig++}})}
+  const lgp={};all.filter(r=>r.leg).forEach(r=>{const k=dkey(r.e.t)+'|'+r.cat;(lgp[k]=lgp[k]||[]).push(r)});
+  for(const k in lgp){const[d,c]=k.split('|');if(S.parlays[d]?.[c])continue;const pr=buildParlay(lgp[k]);if(pr){pr.f={odd:pr.odd,ev:pr.ev,p:pr.p,t:nowT};pr.st='ok';pr.chk=nowT;pr.n=1;pr.h=[[nowT,'ok',+pr.odd.toFixed(3),+(pr.ev*100).toFixed(2)]];fresh.add(pr);(S.parlays[d]=S.parlays[d]||{})[c]=pr;np++}}
+ }
+ // обновление уже найденных ставок/сигналов/парлеев (сами записи не заменяются и не удаляются)
+ const stOf=cc=>cc.edge>=(cc.hp?F.emin:3)?'ok':cc.edge>0?'weak':'lost';
+ const touch=(x,st,odd,edge)=>{if(x.st!==st){(x.h=x.h||[]).push([nowT,st,+(+odd).toFixed(3),+(+edge).toFixed(2)]);if(x.h.length>16)x.h.splice(1,x.h.length-16);x.st=st}};
+ const inScope=(e,c)=>MODE==='full'||(Date.parse(e.t)-nowT<=150*6e4&&(e.sk?LK.has(e.sk):LC.has(c)));
+ let nu=0;
+ const refresh=(x,c)=>{if(fresh.has(x))return;if(Date.parse(x.e.t)<=nowT){touch(x,'started',x.odd,x.edge);return}
+  if(!inScope(x.e,c))return;const cc=P.cur[pk(x)];if(!cc){if(!fails){touch(x,'noline',x.odd,x.edge);x.n=0}return}
+  Object.assign(x,{odd:cc.odd,bk:cc.bk,top:cc.top,pin:cc.pin,med:cc.med,edge:cc.edge,p:cc.p,src:cc.src,mvF:cc.mvF,ageF:cc.ageF,mvL:cc.mvL,ageL:cc.ageL});
+  x.tier=(cc.p>=F.conf&&cc.edge>=3)?3:cc.edge>=3?2:1;x.grade=GR(cc.hp,cc.edge,cc.src);const st=stOf(cc);touch(x,st,x.odd,x.edge);x.n=st==='ok'?(x.n||0)+1:0;x.chk=nowT;
+  if(Date.parse(x.e.t)-nowT<=150*6e4)x.pre={t:nowT,odd:cc.odd,edge:cc.edge,pin:cc.pin,p:cc.p};nu++};
+ const refreshPar=(pr,c)=>{if(fresh.has(pr)||!pr.legs)return;if(Math.min(...pr.legs.map(l=>Date.parse(l.e.t)))<=nowT){touch(pr,'started',pr.odd,pr.ev*100);return}
+  if(!pr.legs.every(l=>inScope(l.e,c)))return;const cs=pr.legs.map(l=>P.cur[l.e.id+'|'+l.mk+'|'+l.line+'|'+l.sel]);
+  if(cs.some(x=>!x||x.bo[pr.book]==null)){if(!fails){touch(pr,'noline',pr.odd,pr.ev*100);pr.n=0}return}
+  pr.legs.forEach((l,i)=>{l.ob=cs[i].bo[pr.book];l.odd=cs[i].odd;l.p=cs[i].p});
+  pr.odd=pr.legs.reduce((a,l)=>a*l.ob,1);pr.theo=pr.legs.reduce((a,l)=>a*l.odd,1);pr.p=pr.legs.reduce((a,l)=>a*l.p,1);pr.ev=pr.p*pr.odd-1;
+  const st=pr.ev>0.01?'ok':pr.ev>0?'weak':'lost';touch(pr,st,pr.odd,pr.ev*100);pr.n=st==='ok'?(pr.n||0)+1:0;pr.chk=nowT;nu++};
+ for(const d in S.picks)for(const c in S.picks[d]){refresh(S.picks[d][c].main,c);if(S.picks[d][c].alt)refresh(S.picks[d][c].alt,c)}
+ for(const d in S.sig)for(const c in S.sig[d])S.sig[d][c].forEach(x=>refresh(x,c));
+ for(const d in S.parlays)for(const c in S.parlays[d])refreshPar(S.parlays[d][c],c);
+ console.log(`Новых сигналов: ${nSig}. Новых парлеев: ${np}. Обновлено записей: ${nu}.`);
  const keep={};for(const k in ST.snap)if(Date.now()-ST.snap[k].b[2]<72*36e5)keep[k]=ST.snap[k];ST.snap=Object.assign(keep,P.ns);
- const cut=dkey(Date.now()-180*864e5);[S.picks,S.parlays].forEach(M=>{for(const d in M)if(d<cut)delete M[d]});
- S.v=1;S.updated=Date.now();S.remain=remain;S.fails=fails;S.tz=TZ;
+ const cut=dkey(Date.now()-180*864e5);[S.picks,S.parlays,S.sig].forEach(M=>{for(const d in M)if(d<cut)delete M[d]});
+ S.v=2;S.updated=Date.now();S.remain=remain;S.fails=fails;S.tz=TZ;S.mode=MODE;
  fs.writeFileSync('data.json',JSON.stringify(S));fs.writeFileSync('state.json',JSON.stringify(ST));
  console.log('Готово. Запросов осталось сегодня:',remain);
 }
