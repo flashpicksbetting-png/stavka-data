@@ -44,7 +44,7 @@ function analyse(ev,P){const res=[],L=lines(ev),now=Date.now();
    if(old){if(now-old.a[2]>20*6e4){mvF=(p-old.a[0])/old.a[0];ageF=(now-old.a[2])/36e5;o0F=old.a[1]}
     if(now-old.b[2]>20*6e4){mvL=(p-old.b[0])/old.b[0];ageL=(now-old.b[2])/36e5}}
    const tier=(p>=F.conf&&edge>=3)?3:edge>=3?2:1;
-   D[k[0]==='h'?'ch':'ct']++;res.push({e:{id:ev.id,home:ev.home_team,away:ev.away_team,t:ev.commence_time,lg:ev.lgTitle,sk:ev.sport_key},sel:s,mk:k.split('|')[0],line:k.split('|')[1],odd,leg:inL,bo:inL?Object.fromEntries(soft.map(b=>[b.title,b.o[s]])):null,bk:best.title,top:soft.map(b=>[b.title,b.o[s]]).sort((x,y)=>y[1]-x[1]).slice(0,3),pin:(bks.find(b=>b.bk==='pinnacle')||{o:{}}).o[s]||null,med,edge,p,src,tier,rank:tier*1000+edge*(0.5+p),mvF,ageF,mvL,ageL,o0F})})}
+   D[k[0]==='h'?'ch':'ct']++;res.push({e:{id:ev.id,home:ev.home_team,away:ev.away_team,t:ev.commence_time,lg:ev.lgTitle,sk:ev.sport_key,tn:ev.tournament||null,tr:ev.tour||null,ti:ev.tier||null,db:ev.doubles||false,qu:ev.qualifying==null?null:ev.qualifying},sel:s,mk:k.split('|')[0],line:k.split('|')[1],odd,leg:inL,bo:inL?Object.fromEntries(soft.map(b=>[b.title,b.o[s]])):null,bk:best.title,top:soft.map(b=>[b.title,b.o[s]]).sort((x,y)=>y[1]-x[1]).slice(0,3),pin:(bks.find(b=>b.bk==='pinnacle')||{o:{}}).o[s]||null,med,edge,p,src,tier,rank:tier*1000+edge*(0.5+p),mvF,ageF,mvL,ageL,o0F})})}
  return res}
 function buildParlay(legs){const byM={};legs.forEach(r=>{if(!byM[r.e.id]||byM[r.e.id].rank<r.rank)byM[r.e.id]=r});
  const pool=Object.values(byM).sort((a,b)=>b.rank-a.rank).slice(0,7),n=pool.length,cs=[];let best=null;
@@ -58,7 +58,7 @@ function choose(a){a.sort((x,y)=>y.rank-x.rank);const m=a[0];return{main:m,alt:a
 const rd=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch(e){return d}};
 async function pool(items,n,fn){let i=0;await Promise.all(Array(n).fill(0).map(async()=>{while(i<items.length)await fn(items[i++])}))}
 const MODE=(process.env.MODE||'full').trim()==='light'?'light':'full',SIGCAP=6;
-const GR=(hp,edge,src)=>{const sn=/^Консенсус/.test(src)?0:String(src).split('+').length;return hp&&edge>=3?'A':hp?'B':(sn>=2&&edge>=3?'B':'C')};
+const GR=(hp,edge,src,ti)=>{if(ti==='itf'||ti==='utr'||ti==='exhibition')return'C';const sn=/^Консенсус/.test(src)?0:String(src).split('+').length;return hp&&edge>=3?'A':hp?'B':(sn>=2&&edge>=3?'B':'C')};
 export async function main(){
  KEY=(process.env.PROPLINE_KEY||'').trim().replace(/^["']+|["']+$/g,'');if(!KEY){console.error('Не задан секрет PROPLINE_KEY');process.exit(1)}
  const S=rd('data.json',{}),ST=rd('state.json',{});S.picks=S.picks||{};S.parlays=S.parlays||{};S.sig=S.sig||{};ST.snap=ST.snap||{};
@@ -75,12 +75,15 @@ export async function main(){
   if(LC.size)(await j('/sports')).filter(x=>cat(x.key)&&x.active!==false&&LC.has(cat(x.key)[0])&&!LK.has(x.key)).forEach(x=>sports.push(x));
  }else sports=(await j('/sports').catch(e=>{if(e.status===401)console.error('PropLine не принял ключ (401). Проверь секрет PROPLINE_KEY.');throw e})).filter(x=>cat(x.key)&&x.active!==false);
  console.log('Режим:',MODE,'· турниров:',sports.length);
+ const TM={},ALIAS={};
+ if(MODE==='full'&&sports.some(x=>x.key==='tennis')){try{(await j('/sports/tennis/events')).forEach(x=>{TM[x.id]=x;(x.merged_from_event_ids||[]).forEach(o=>{TM[o]=x})})}catch(e){console.log('tennis events:',e.message)}}
  const all=[];let n=0,fails=0;
  await pool(sports,4,async s=>{let d;try{d=await j(`/sports/${s.key}/odds?markets=h2h,totals`)}catch(e){fails++;console.log(s.title+': '+e.message);return}
-  (Array.isArray(d)?d:[]).filter(ev=>{const t=Date.parse(ev.commence_time);return !ev.live&&!ev.is_outright&&t>=now&&W.has(dkey(t))}).forEach(ev=>{n++;ev.lgTitle=s.title;ev.sport_key=s.key;analyse(ev,P).forEach(r=>all.push({...r,cat:cat(s.key)[0]}))})});
+  (Array.isArray(d)?d:[]).forEach(ev=>(ev.merged_from_event_ids||[]).forEach(o=>{ALIAS[String(o)]=ev.id}));
+  (Array.isArray(d)?d:[]).filter(ev=>{const t=Date.parse(ev.commence_time);return !ev.live&&!ev.is_outright&&t>=now&&W.has(dkey(t))}).forEach(ev=>{n++;ev.lgTitle=s.title;ev.sport_key=s.key;{const tm=TM[ev.id];if(tm){ev.tier=tm.tier;ev.doubles=tm.doubles;ev.qualifying=tm.qualifying}}analyse(ev,P).forEach(r=>all.push({...r,cat:cat(s.key)[0]}))})});
  if(fails&&!n){console.error('Данные не получены, файлы не изменены');process.exit(1)}
  console.log(`Тоталов в данных: ${D.tseen}. Оценено линий: победы ${D.h}, тоталы ${D.t}. Подходящих: победы ${D.ch}, тоталы ${D.ct}. Матчей: ${n}. Ошибок: ${fails}.`);
- const first=x=>{x.f={odd:x.odd,edge:x.edge,p:x.p,t:nowT};x.o0=x.odd;x.t0=nowT;x.st='ok';x.chk=nowT;x.n=1;x.grade=GR(x.pin!=null,x.edge,x.src);x.h=[[nowT,'ok',+x.odd.toFixed(3),+x.edge.toFixed(2)]];fresh.add(x);return x};
+ const first=x=>{x.f={odd:x.odd,edge:x.edge,p:x.p,t:nowT};x.o0=x.odd;x.t0=nowT;x.st='ok';x.chk=nowT;x.n=1;x.grade=GR(x.pin!=null,x.edge,x.src,x.e.ti);x.h=[[nowT,'ok',+x.odd.toFixed(3),+x.edge.toFixed(2)]];fresh.add(x);return x};
  let nSig=0,np=0;
  if(MODE==='full'){
   const grp={};all.filter(r=>!r.leg).forEach(r=>{const k=dkey(r.e.t)+'|'+r.cat;(grp[k]=grp[k]||[]).push(r)});
@@ -102,12 +105,13 @@ export async function main(){
  const inScope=(e,c)=>MODE==='full'||(Date.parse(e.t)-nowT<=150*6e4&&(e.sk?LK.has(e.sk):LC.has(c)));
  let nu=0;
  const refresh=(x,c)=>{if(fresh.has(x))return;if(Date.parse(x.e.t)<=nowT){touch(x,'started',x.odd,x.edge);return}
-  if(!inScope(x.e,c))return;const cc=P.cur[pk(x)];if(!cc){if(!fails){touch(x,'noline',x.odd,x.edge);x.n=0}return}
+  if(!inScope(x.e,c))return;let cc=P.cur[pk(x)];if(!cc&&ALIAS[x.e.id]){const nid=ALIAS[x.e.id],c2=P.cur[nid+'|'+x.mk+'|'+x.line+'|'+x.sel];if(c2){cc=c2;x.e.id=nid}}if(!cc){if(!fails){touch(x,'noline',x.odd,x.edge);x.n=0}return}
   Object.assign(x,{odd:cc.odd,bk:cc.bk,top:cc.top,pin:cc.pin,med:cc.med,edge:cc.edge,p:cc.p,src:cc.src,mvF:cc.mvF,ageF:cc.ageF,mvL:cc.mvL,ageL:cc.ageL});
-  x.tier=(cc.p>=F.conf&&cc.edge>=3)?3:cc.edge>=3?2:1;x.grade=GR(cc.hp,cc.edge,cc.src);const st=stOf(cc);touch(x,st,x.odd,x.edge);x.n=st==='ok'?(x.n||0)+1:0;x.chk=nowT;
+  x.tier=(cc.p>=F.conf&&cc.edge>=3)?3:cc.edge>=3?2:1;x.grade=GR(cc.hp,cc.edge,cc.src,x.e.ti);const st=stOf(cc);touch(x,st,x.odd,x.edge);x.n=st==='ok'?(x.n||0)+1:0;x.chk=nowT;
   if(Date.parse(x.e.t)-nowT<=150*6e4)x.pre={t:nowT,odd:cc.odd,edge:cc.edge,pin:cc.pin,p:cc.p};nu++};
  const refreshPar=(pr,c)=>{if(fresh.has(pr)||!pr.legs)return;if(Math.min(...pr.legs.map(l=>Date.parse(l.e.t)))<=nowT){touch(pr,'started',pr.odd,pr.ev*100);return}
-  if(!pr.legs.every(l=>inScope(l.e,c)))return;const cs=pr.legs.map(l=>P.cur[l.e.id+'|'+l.mk+'|'+l.line+'|'+l.sel]);
+  if(!pr.legs.every(l=>inScope(l.e,c)))return;pr.legs.forEach(l=>{const nid=ALIAS[l.e.id];if(nid&&!P.cur[l.e.id+'|'+l.mk+'|'+l.line+'|'+l.sel])l.e.id=nid});
+  const cs=pr.legs.map(l=>P.cur[l.e.id+'|'+l.mk+'|'+l.line+'|'+l.sel]);
   if(cs.some(x=>!x||x.bo[pr.book]==null)){if(!fails){touch(pr,'noline',pr.odd,pr.ev*100);pr.n=0}return}
   pr.legs.forEach((l,i)=>{l.ob=cs[i].bo[pr.book];l.odd=cs[i].odd;l.p=cs[i].p});
   pr.odd=pr.legs.reduce((a,l)=>a*l.ob,1);pr.theo=pr.legs.reduce((a,l)=>a*l.odd,1);pr.p=pr.legs.reduce((a,l)=>a*l.p,1);pr.ev=pr.p*pr.odd-1;
