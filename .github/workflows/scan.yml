@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "full или light"
+        description: "full, light или test"
         default: "full"
 permissions:
   contents: write
@@ -24,6 +24,8 @@ jobs:
           PROPLINE_KEY: ${{ secrets.PROPLINE_KEY }}
           TZ_NAME: Europe/Kyiv
           MODE: ${{ github.event.inputs.mode }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          APP_URL: ${{ secrets.APP_URL }}
       - name: Save data
         run: |
           git config user.name "scan-bot"
