@@ -57,9 +57,18 @@ function choose(a){a.sort((x,y)=>y.rank-x.rank);const m=a[0];return{main:m,alt:a
 
 const rd=(f,d)=>{try{return JSON.parse(fs.readFileSync(f,'utf8'))}catch(e){return d}};
 async function pool(items,n,fn){let i=0;await Promise.all(Array(n).fill(0).map(async()=>{while(i<items.length)await fn(items[i++])}))}
-const MODE=(process.env.MODE||'full').trim()==='light'?'light':'full',SIGCAP=6;
+const MODE0=(process.env.MODE||'full').trim(),MODE=MODE0==='light'?'light':MODE0==='test'?'test':'full',SIGCAP=6;
 const GR=(hp,edge,src,ti)=>{if(ti==='itf'||ti==='utr'||ti==='exhibition')return'C';const sn=/^Консенсус/.test(src)?0:String(src).split('+').length;return hp&&edge>=3?'A':hp?'B':(sn>=2&&edge>=3?'B':'C')};
+const NT=(process.env.NTFY_TOPIC||'').trim(),APPURL=(process.env.APP_URL||'').trim();
+async function ntfy(title,message,opt={}){if(!NT)return false;
+ try{const body={topic:NT,title,message,priority:opt.priority||3,tags:opt.tags||[]};if(APPURL)body.click=APPURL;
+  const r=await fetch('https://ntfy.sh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!r.ok){console.log('ntfy:',r.status);return false}return true}catch(e){console.log('ntfy error:',e.message);return false}}
+const hm=t=>new Intl.DateTimeFormat('ru-RU',{timeZone:TZ,hour:'2-digit',minute:'2-digit'}).format(new Date(t));
+const nmk=x=>x.mk==='h2h'?(x.sel==='draw'?'Ничья (X)':'Победа: '+(x.sel==='home'?x.e.home:x.e.away)):(x.sel==='Over'?'Тотал больше ':'Тотал меньше ')+x.line;
+const spName=c=>(CAT.find(k=>k[0]===c)||[0,0,c])[2];
 export async function main(){
+ if(MODE==='test'){const ok=await ntfy('✅ Тест уведомлений','Если ты видишь это сообщение, уведомления настроены правильно.',{tags:['white_check_mark']});console.log(ok?'Тестовое уведомление отправлено':'Не отправлено: нет секрета NTFY_TOPIC или ошибка');return}
  KEY=(process.env.PROPLINE_KEY||'').trim().replace(/^["']+|["']+$/g,'');if(!KEY){console.error('Не задан секрет PROPLINE_KEY');process.exit(1)}
  const S=rd('data.json',{}),ST=rd('state.json',{});S.picks=S.picks||{};S.parlays=S.parlays||{};S.sig=S.sig||{};ST.snap=ST.snap||{};
  const P={snap:ST.snap,ns:{},cur:{}};D={tseen:0,h:0,t:0,ch:0,ct:0};
@@ -119,6 +128,24 @@ export async function main(){
  for(const d in S.picks)for(const c in S.picks[d]){refresh(S.picks[d][c].main,c);if(S.picks[d][c].alt)refresh(S.picks[d][c].alt,c)}
  for(const d in S.sig)for(const c in S.sig[d])S.sig[d][c].forEach(x=>refresh(x,c));
  for(const d in S.parlays)for(const c in S.parlays[d])refreshPar(S.parlays[d][c],c);
+ // ---- уведомления (ntfy): напоминание перед матчем и отмена ----
+ let nSent=0;
+ const live=x=>nowT-(x.chk||0)<=45*6e4;
+ const sendPre=async(x,c,mins)=>{const mv=x.mvF!=null?` · линия ${x.mvF>=0?'↗':'↘'} ${(x.mvF*100).toFixed(1)}%`:'';
+  const ok=await ntfy(`⚡ Через ~${Math.round(mins/5)*5} мин · ${spName(c)}`,`${x.e.tn||x.e.lg} · ${hm(x.e.t)}\n${x.e.home} — ${x.e.away}\n${nmk(x)} @ ${x.odd.toFixed(2)} (${x.bk})\n${x.grade} · edge ${x.edge>=0?'+':''}${x.edge.toFixed(1)}% · подтверждён ×${x.n}${mv}`,{tags:['zap']});
+  if(ok){x.nt={t:nowT,odd:x.odd,edge:x.edge};nSent++}};
+ const sendCancel=async(x,c)=>{const ok=await ntfy(`⚠️ Валуй пропал · ${spName(c)}`,`${x.e.home} — ${x.e.away}\n${nmk(x)}: сейчас @ ${x.odd.toFixed(2)}, edge ${x.edge>=0?'+':''}${x.edge.toFixed(1)}%. Лучше не брать.`,{priority:4,tags:['warning']});if(ok){x.nc=nowT;nSent++}};
+ if(NT){
+  const items=[];for(const d in S.picks)for(const c in S.picks[d]){const m=S.picks[d][c];if(m.main)items.push([m.main,c,true]);if(m.alt)items.push([m.alt,c,true])}
+  for(const d in S.sig)for(const c in S.sig[d])S.sig[d][c].forEach(x=>items.push([x,c,false]));
+  for(const [x,c,pick] of items){const mins=(Date.parse(x.e.t)-nowT)/6e4;if(mins<=0||!live(x))continue;
+   if(!x.nt&&(x.grade==='A'||(x.grade==='B'&&pick))&&x.st==='ok'&&(x.n||0)>=2&&mins>=20&&mins<=80)await sendPre(x,c,mins);
+   else if(x.nt&&!x.nc&&(x.st==='weak'||x.st==='lost'))await sendCancel(x,c)}
+  for(const d in S.parlays)for(const c in S.parlays[d]){const pr=S.parlays[d][c];if(!pr.legs||!live(pr))continue;const mins=(Math.min(...pr.legs.map(l=>Date.parse(l.e.t)))-nowT)/6e4;if(mins<=0)continue;
+   if(!pr.nt&&pr.st==='ok'&&(pr.n||0)>=2&&mins>=20&&mins<=80){const ok=await ntfy(`⚡ Парлей через ~${Math.round(mins/5)*5} мин · ${spName(c)}`,`Общий кэф ${pr.odd.toFixed(2)} (${pr.book}) · ${pr.legs.length} ноги, подтверждён ×${pr.n}\n`+pr.legs.map(l=>`${l.e.home} — ${l.e.away}: ${nmk(l)} @ ${l.ob.toFixed(2)}`).join('\n'),{tags:['zap']});if(ok){pr.nt={t:nowT,odd:pr.odd};nSent++}}
+   else if(pr.nt&&!pr.nc&&(pr.st==='weak'||pr.st==='lost')){const ok=await ntfy(`⚠️ Парлей: валуй пропал · ${spName(c)}`,`Сейчас @ ${pr.odd.toFixed(2)}, преимущество ${(pr.ev*100).toFixed(1)}%. Лучше не брать.`,{priority:4,tags:['warning']});if(ok){pr.nc=nowT;nSent++}}}
+  console.log('Уведомлений отправлено:',nSent)}
+ else console.log('Уведомления выключены (нет секрета NTFY_TOPIC)');
  console.log(`Новых сигналов: ${nSig}. Новых парлеев: ${np}. Обновлено записей: ${nu}.`);
  const keep={};for(const k in ST.snap)if(Date.now()-ST.snap[k].b[2]<72*36e5)keep[k]=ST.snap[k];ST.snap=Object.assign(keep,P.ns);
  const cut=dkey(Date.now()-180*864e5);[S.picks,S.parlays,S.sig].forEach(M=>{for(const d in M)if(d<cut)delete M[d]});
